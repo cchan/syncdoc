@@ -3,6 +3,10 @@ upstream syncdoc_clive_io_upstream {
   keepalive 8; # will this prevent more than 8 users simultaneously?
 }
 
+# Per-visitor limits (keyed on the real client IP, see set_real_ip_from below).
+limit_conn_zone $binary_remote_addr zone=syncdoc_conn:1m;
+limit_req_zone $binary_remote_addr zone=syncdoc_req:1m rate=10r/s;
+
 map $http_upgrade $connection_upgrade {
     default upgrade;
     '' close;
@@ -14,6 +18,18 @@ server {
     listen 127.0.0.1:8080; # cloudflared
 
     server_name syncdoc.clive.io;
+
+    # Visitors arrive via cloudflared on 127.0.0.1; take their IP from Cloudflare's header.
+    set_real_ip_from 127.0.0.1;
+    real_ip_header CF-Connecting-IP;
+
+    limit_req zone=syncdoc_req burst=40 nodelay;
+
+    add_header Content-Security-Policy "frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'none'" always;
+    add_header X-Frame-Options DENY always;
+    add_header Referrer-Policy no-referrer always;
+    add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;
+    add_header Cross-Origin-Opener-Policy same-origin always;
 
     sendfile on;
 
@@ -28,6 +44,11 @@ server {
     }
 
     location /ws/ {
+        # Only the syncdoc page itself may open the websocket (blocks cross-site websocket use).
+        if ($http_origin != "https://syncdoc.clive.io") {
+            return 403;
+        }
+        limit_conn syncdoc_conn 20;
         proxy_pass http://syncdoc_clive_io_upstream/ws/;
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
