@@ -5,6 +5,7 @@ upstream syncdoc_clive_io_upstream {
 
 # Per-visitor limits (keyed on the real client IP, see set_real_ip_from below).
 limit_conn_zone $binary_remote_addr zone=syncdoc_conn:1m;
+limit_conn_zone $server_name zone=syncdoc_total:64k;
 limit_req_zone $binary_remote_addr zone=syncdoc_req:1m rate=10r/s;
 
 map $http_upgrade $connection_upgrade {
@@ -41,6 +42,7 @@ server {
     }
     location /static/ {
         root /home/clive/code/syncdoc/;
+        expires 1d;
     }
 
     location /ws/ {
@@ -49,6 +51,7 @@ server {
             return 403;
         }
         limit_conn syncdoc_conn 20;
+        limit_conn syncdoc_total 300;
         proxy_pass http://syncdoc_clive_io_upstream/ws/;
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
