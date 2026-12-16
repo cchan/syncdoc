@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"io"
 	"net/http"
-	"net/textproto"
 	"net/url"
 	"strconv"
 
@@ -38,7 +37,8 @@ var (
 	textTailErrUpgradeRequired        = errorText(ErrHandshakeUpgradeRequired)
 )
 
-var (
+const (
+	// Every new header must be added to TestHeaderNames test.
 	headerHost          = "Host"
 	headerUpgrade       = "Upgrade"
 	headerConnection    = "Connection"
@@ -48,14 +48,14 @@ var (
 	headerSecKey        = "Sec-WebSocket-Key"
 	headerSecAccept     = "Sec-WebSocket-Accept"
 
-	headerHostCanonical          = textproto.CanonicalMIMEHeaderKey(headerHost)
-	headerUpgradeCanonical       = textproto.CanonicalMIMEHeaderKey(headerUpgrade)
-	headerConnectionCanonical    = textproto.CanonicalMIMEHeaderKey(headerConnection)
-	headerSecVersionCanonical    = textproto.CanonicalMIMEHeaderKey(headerSecVersion)
-	headerSecProtocolCanonical   = textproto.CanonicalMIMEHeaderKey(headerSecProtocol)
-	headerSecExtensionsCanonical = textproto.CanonicalMIMEHeaderKey(headerSecExtensions)
-	headerSecKeyCanonical        = textproto.CanonicalMIMEHeaderKey(headerSecKey)
-	headerSecAcceptCanonical     = textproto.CanonicalMIMEHeaderKey(headerSecAccept)
+	headerHostCanonical          = headerHost
+	headerUpgradeCanonical       = headerUpgrade
+	headerConnectionCanonical    = headerConnection
+	headerSecVersionCanonical    = "Sec-Websocket-Version"
+	headerSecProtocolCanonical   = "Sec-Websocket-Protocol"
+	headerSecExtensionsCanonical = "Sec-Websocket-Extensions"
+	headerSecKeyCanonical        = "Sec-Websocket-Key"
+	headerSecAcceptCanonical     = "Sec-Websocket-Accept"
 )
 
 var (
@@ -91,10 +91,8 @@ func httpParseRequestLine(line []byte) (req httpRequestLine, err error) {
 	req.major, req.minor, ok = httpParseVersion(proto)
 	if !ok {
 		err = ErrMalformedRequest
-		return
 	}
-
-	return
+	return req, err
 }
 
 func httpParseResponseLine(line []byte) (resp httpResponseLine, err error) {
@@ -110,6 +108,13 @@ func httpParseResponseLine(line []byte) (resp httpResponseLine, err error) {
 		return resp, ErrMalformedResponse
 	}
 
+	// RFC9112 (HTTP/1.1) section 4:
+	//
+	// 	status-code = 3DIGIT.
+	//
+	if len(status) != 3 {
+		return resp, ErrMalformedResponse
+	}
 	var convErr error
 	resp.status, convErr = asciiToInt(status)
 	if convErr != nil {
@@ -121,35 +126,26 @@ func httpParseResponseLine(line []byte) (resp httpResponseLine, err error) {
 
 // httpParseVersion parses major and minor version of HTTP protocol. It returns
 // parsed values and true if parse is ok.
+//
+// RFC9112 (HTTP/1.1) section 2.3:
+//
+//	HTTP-version = HTTP-name "/" DIGIT "." DIGIT
+//
+// so only single digit versions are valid, as in [net/http.ParseHTTPVersion].
 func httpParseVersion(bts []byte) (major, minor int, ok bool) {
 	switch {
 	case bytes.Equal(bts, httpVersion1_0):
 		return 1, 0, true
 	case bytes.Equal(bts, httpVersion1_1):
 		return 1, 1, true
-	case len(bts) < 8:
-		return
+	case len(bts) != len("HTTP/X.Y"):
+		return 0, 0, false
 	case !bytes.Equal(bts[:5], httpVersionPrefix):
-		return
+		return 0, 0, false
+	case !isDigit(bts[5]) || bts[6] != '.' || !isDigit(bts[7]):
+		return 0, 0, false
 	}
-
-	bts = bts[5:]
-
-	dot := bytes.IndexByte(bts, '.')
-	if dot == -1 {
-		return
-	}
-	var err error
-	major, err = asciiToInt(bts[:dot])
-	if err != nil {
-		return
-	}
-	minor, err = asciiToInt(bts[dot+1:])
-	if err != nil {
-		return
-	}
-
-	return major, minor, true
+	return int(bts[5] - '0'), int(bts[7] - '0'), true
 }
 
 // httpParseHeaderLine parses HTTP header as key-value pair. It returns parsed
@@ -157,7 +153,7 @@ func httpParseVersion(bts []byte) (major, minor int, ok bool) {
 func httpParseHeaderLine(line []byte) (k, v []byte, ok bool) {
 	colon := bytes.IndexByte(line, ':')
 	if colon == -1 {
-		return
+		return nil, nil, false
 	}
 
 	k = btrim(line[:colon])
@@ -198,8 +194,9 @@ func strSelectProtocol(h string, check func(string) bool) (ret string, ok bool) 
 		}
 		return true
 	})
-	return
+	return ret, ok
 }
+
 func btsSelectProtocol(h []byte, check func([]byte) bool) (ret string, ok bool) {
 	var selected []byte
 	ok = httphead.ScanTokens(h, func(v []byte) bool {
@@ -212,19 +209,55 @@ func btsSelectProtocol(h []byte, check func([]byte) bool) (ret string, ok bool) 
 	if ok && selected != nil {
 		return string(selected), true
 	}
-	return
-}
-
-func strSelectExtensions(h string, selected []httphead.Option, check func(httphead.Option) bool) ([]httphead.Option, bool) {
-	return btsSelectExtensions(strToBytes(h), selected, check)
+	return ret, ok
 }
 
 func btsSelectExtensions(h []byte, selected []httphead.Option, check func(httphead.Option) bool) ([]httphead.Option, bool) {
 	s := httphead.OptionSelector{
-		Flags: httphead.SelectUnique | httphead.SelectCopy,
+		Flags: httphead.SelectCopy,
 		Check: check,
 	}
 	return s.Select(h, selected)
+}
+
+func negotiateMaybe(in httphead.Option, dest []httphead.Option, f func(httphead.Option) (httphead.Option, error)) ([]httphead.Option, error) {
+	if in.Size() == 0 {
+		return dest, nil
+	}
+	opt, err := f(in)
+	if err != nil {
+		return nil, err
+	}
+	if opt.Size() > 0 {
+		dest = append(dest, opt)
+	}
+	return dest, nil
+}
+
+func negotiateExtensions(
+	h []byte, dest []httphead.Option,
+	f func(httphead.Option) (httphead.Option, error),
+) (_ []httphead.Option, err error) {
+	index := -1
+	var current httphead.Option
+	ok := httphead.ScanOptions(h, func(i int, name, attr, val []byte) httphead.Control {
+		if i != index {
+			dest, err = negotiateMaybe(current, dest, f)
+			if err != nil {
+				return httphead.ControlBreak
+			}
+			index = i
+			current = httphead.Option{Name: name}
+		}
+		if attr != nil {
+			current.Parameters.Set(attr, val)
+		}
+		return httphead.ControlContinue
+	})
+	if !ok {
+		return nil, ErrMalformedRequest
+	}
+	return negotiateMaybe(current, dest, f)
 }
 
 func httpWriteHeader(bw *bufio.Writer, key, value string) {
@@ -251,12 +284,16 @@ func httpWriteUpgradeRequest(
 	protocols []string,
 	extensions []httphead.Option,
 	header HandshakeHeader,
+	host string,
 ) {
 	bw.WriteString("GET ")
 	bw.WriteString(u.RequestURI())
 	bw.WriteString(" HTTP/1.1\r\n")
 
-	httpWriteHeader(bw, headerHost, u.Host)
+	if host == "" {
+		host = u.Host
+	}
+	httpWriteHeader(bw, headerHost, host)
 
 	httpWriteHeaderBts(bw, headerUpgrade, specHeaderValueUpgrade)
 	httpWriteHeaderBts(bw, headerConnection, specHeaderValueConnection)

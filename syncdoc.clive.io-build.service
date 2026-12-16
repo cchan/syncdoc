@@ -7,4 +7,4 @@ User=www
 # Builds only from vendor/ (deps committed in this repo); no network.
 Environment=GOTOOLCHAIN=local GOPATH=/home/www/go GOPROXY=off "GOFLAGS=-buildvcs=false -mod=vendor"
 WorkingDirectory=/home/www/go/src/github.com/cchan/syncdoc
-ExecStart=/usr/local/go1.27.3/bin/go build -o /home/www/bin/syncdoc ./server
+ExecStart=/usr/local/go/bin/go build -o /home/www/bin/syncdoc ./server

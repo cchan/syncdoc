@@ -4,9 +4,8 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/gobwas/pool"
-	"github.com/gobwas/pool/pbytes"
 	"github.com/gobwas/ws"
+	"github.com/gobwas/ws/internal/pool"
 )
 
 // DefaultWriteBuffer contains size of Writer's default buffer. It used by
@@ -35,17 +34,18 @@ const (
 // ControlWriter is a wrapper around Writer that contains some guards for
 // buffered writes of control frames.
 type ControlWriter struct {
-	w     *Writer
-	limit int
-	n     int
+	w *Writer
 }
 
 // NewControlWriter contains ControlWriter with Writer inside whose buffer size
 // is at most ws.MaxControlFramePayloadSize + ws.MaxHeaderSize.
 func NewControlWriter(dest io.Writer, state ws.State, op ws.OpCode) *ControlWriter {
+	// The Writer's buffer fits exactly ws.MaxControlFramePayloadSize bytes of
+	// payload. Write() relies on this: a write that fits into the available
+	// part of the buffer never makes the Writer flush a fragment, and the
+	// frame flushed by Flush() never exceeds the limit.
 	return &ControlWriter{
-		w:     NewWriterSize(dest, state, op, ws.MaxControlFramePayloadSize),
-		limit: ws.MaxControlFramePayloadSize,
+		w: NewWriterSize(dest, state, op, ws.MaxControlFramePayloadSize),
 	}
 }
 
@@ -57,23 +57,27 @@ func NewControlWriter(dest io.Writer, state ws.State, op ws.OpCode) *ControlWrit
 //
 // It panics if len(buf) <= ws.MinHeaderSize + x.
 func NewControlWriterBuffer(dest io.Writer, state ws.State, op ws.OpCode, buf []byte) *ControlWriter {
+	// Same as in NewControlWriter(): the buffer must not fit more payload than
+	// a control frame may carry.
 	max := ws.MaxControlFramePayloadSize + headerSize(state, ws.MaxControlFramePayloadSize)
 	if len(buf) > max {
 		buf = buf[:max]
 	}
-
-	w := NewWriterBuffer(dest, state, op, buf)
-
 	return &ControlWriter{
-		w:     w,
-		limit: len(w.buf),
+		w: NewWriterBuffer(dest, state, op, buf),
 	}
 }
 
 // Write implements io.Writer. It writes to the underlying Writer until it
 // returns error or until ControlWriter write limit will be exceeded.
 func (c *ControlWriter) Write(p []byte) (n int, err error) {
-	if c.n+len(p) > c.limit {
+	// Control frames must not be fragmented (RFC6455 section 5.5), and the
+	// Writer flushes a fragment whenever a write does not fit into its buffer.
+	//
+	// The constructors size that buffer to hold at most
+	// ws.MaxControlFramePayloadSize bytes of payload, so refusing what does
+	// not fit keeps the frame both whole and within the limit.
+	if len(p) > c.w.Available() {
 		return 0, ErrControlOverflow
 	}
 	return c.w.Write(p)
@@ -82,6 +86,34 @@ func (c *ControlWriter) Write(p []byte) (n int, err error) {
 // Flush flushes all buffered data to the underlying io.Writer.
 func (c *ControlWriter) Flush() error {
 	return c.w.Flush()
+}
+
+var writers = pool.New[*Writer](128, 65536)
+
+// GetWriter tries to reuse Writer getting it from the pool.
+//
+// This function is intended for memory consumption optimizations, because
+// NewWriter*() functions make allocations for inner buffer.
+//
+// Note the it ceils n to the power of two.
+//
+// If you have your own bytes buffer pool you could use NewWriterBuffer to use
+// pooled bytes in writer.
+func GetWriter(dest io.Writer, state ws.State, op ws.OpCode, n int) *Writer {
+	w, m := writers.Get(n)
+	if w != nil {
+		w.Reset(dest, state, op)
+		return w
+	}
+	// NOTE: we use m instead of n, because m is an attempt to reuse w of such
+	// size in the future.
+	return NewWriterBufferSize(dest, state, op, m)
+}
+
+// PutWriter puts w for future reuse by GetWriter().
+func PutWriter(w *Writer) {
+	w.Reset(nil, 0, 0)
+	writers.Put(w, w.Size())
 }
 
 // Writer contains logic of buffering output data into a WebSocket fragments.
@@ -98,51 +130,42 @@ func (c *ControlWriter) Flush() error {
 //
 // If an error occurs writing to a Writer, no more data will be accepted and
 // all subsequent writes will return the error.
+//
 // After all data has been written, the client should call the Flush() method
 // to guarantee all data has been forwarded to the underlying io.Writer.
 type Writer struct {
+	// dest specifies a destination of buffer flushes.
 	dest io.Writer
 
-	n   int    // Buffered bytes counter.
-	raw []byte // Raw representation of buffer, including reserved header bytes.
-	buf []byte // Writeable part of buffer, without reserved header bytes.
+	// op specifies the WebSocket operation code used in flushed frames.
+	op ws.OpCode
 
-	op    ws.OpCode
+	// state specifies the state of the Writer.
 	state ws.State
 
-	dirty      bool
-	fragmented bool
+	// extensions is a list of negotiated extensions for writer Dest.
+	// It is used to meet the specs and set appropriate bits in fragment
+	// header RSV segment.
+	extensions []SendExtension
 
-	err error
-}
+	// noFlush reports whether buffer must grow instead of being flushed.
+	noFlush bool
 
-var writers = pool.New(128, 65536)
+	// Raw representation of the buffer, including reserved header bytes.
+	raw []byte
 
-// GetWriter tries to reuse Writer getting it from the pool.
-//
-// This function is intended for memory consumption optimizations, because
-// NewWriter*() functions make allocations for inner buffer.
-//
-// Note the it ceils n to the power of two.
-//
-// If you have your own bytes buffer pool you could use NewWriterBuffer to use
-// pooled bytes in writer.
-func GetWriter(dest io.Writer, state ws.State, op ws.OpCode, n int) *Writer {
-	x, m := writers.Get(n)
-	if x != nil {
-		w := x.(*Writer)
-		w.Reset(dest, state, op)
-		return w
-	}
-	// NOTE: we use m instead of n, because m is an attempt to reuse w of such
-	// size in the future.
-	return NewWriterBufferSize(dest, state, op, m)
-}
+	// Writeable part of buffer, without reserved header bytes.
+	// Resetting this to nil will not result in reallocation if raw is not nil.
+	// And vice versa: if buf is not nil, then Writer is assumed as ready and
+	// initialized.
+	buf []byte
 
-// PutWriter puts w for future reuse by GetWriter().
-func PutWriter(w *Writer) {
-	w.Reset(nil, 0, 0)
-	writers.Put(w, w.Size())
+	// Buffered bytes counter.
+	n int
+
+	dirty bool
+	fseq  int
+	err   error
 }
 
 // NewWriter returns a new Writer whose buffer has the DefaultWriteBuffer size.
@@ -186,57 +209,62 @@ func NewWriterBufferSize(dest io.Writer, state ws.State, op ws.OpCode, n int) *W
 //
 // It panics if len(buf) is too small to fit header and payload data.
 func NewWriterBuffer(dest io.Writer, state ws.State, op ws.OpCode, buf []byte) *Writer {
-	offset := reserve(state, len(buf))
-	if len(buf) <= offset {
-		panic("buffer too small")
-	}
-
-	return &Writer{
+	w := &Writer{
 		dest:  dest,
-		raw:   buf,
-		buf:   buf[offset:],
 		state: state,
 		op:    op,
+		raw:   buf,
 	}
+	w.initBuf()
+	return w
 }
 
-func reserve(state ws.State, n int) (offset int) {
-	var mask int
-	if state.ClientSide() {
-		mask = 4
+func (w *Writer) initBuf() {
+	offset := reserve(w.state, len(w.raw))
+	if len(w.raw) <= offset {
+		panic("wsutil: writer buffer is too small")
 	}
-
-	switch {
-	case n <= int(len7)+mask+2:
-		return mask + 2
-	case n <= int(len16)+mask+4:
-		return mask + 4
-	default:
-		return mask + 10
-	}
+	w.buf = w.raw[offset:]
 }
 
-// headerSize returns number of bytes needed to encode header of a frame with
-// given state and length.
-func headerSize(s ws.State, n int) int {
-	return ws.HeaderSize(ws.Header{
-		Length: int64(n),
-		Masked: s.ClientSide(),
-	})
-}
-
-// Reset discards any buffered data, clears error, and resets w to have given
-// state and write frames with given OpCode to dest.
+// Reset resets Writer as it was created by New() methods.
+// Note that Reset does reset extensions and other options was set after
+// Writer initialization.
 func (w *Writer) Reset(dest io.Writer, state ws.State, op ws.OpCode) {
+	// Only the allocations survive; everything else starts from zero, as in
+	// bufio.Reader.Reset().
+	*w = Writer{
+		dest:       dest,
+		state:      state,
+		op:         op,
+		extensions: w.extensions[:0],
+		raw:        w.raw,
+	}
+	w.initBuf()
+}
+
+// ResetOp is an quick version of Reset().
+// ResetOp does reset unwritten fragments and does not reset results of
+// SetExtensions() or DisableFlush() methods.
+func (w *Writer) ResetOp(op ws.OpCode) {
+	w.op = op
 	w.n = 0
 	w.dirty = false
-	w.fragmented = false
-	w.dest = dest
-	w.state = state
-	w.op = op
+	w.fseq = 0
 }
 
-// Size returns the size of the underlying buffer in bytes.
+// SetExtensions adds xs as extensions to be used during writes.
+func (w *Writer) SetExtensions(xs ...SendExtension) {
+	w.extensions = xs
+}
+
+// DisableFlush denies Writer to write fragments.
+func (w *Writer) DisableFlush() {
+	w.noFlush = true
+}
+
+// Size returns the size of the underlying buffer in bytes (not including
+// WebSocket header bytes).
 func (w *Writer) Size() int {
 	return len(w.buf)
 }
@@ -263,6 +291,10 @@ func (w *Writer) Write(p []byte) (n int, err error) {
 
 	var nn int
 	for len(p) > w.Available() && w.err == nil {
+		if w.noFlush {
+			w.Grow(len(p))
+			continue
+		}
 		if w.Buffered() == 0 {
 			// Large write, empty buffer. Write directly from p to avoid copy.
 			// Trade off here is that we make additional Write() to underlying
@@ -295,6 +327,55 @@ func (w *Writer) Write(p []byte) (n int, err error) {
 	return n, w.err
 }
 
+func ceilPowerOfTwo(n int) int {
+	n |= n >> 1
+	n |= n >> 2
+	n |= n >> 4
+	n |= n >> 8
+	n |= n >> 16
+	n |= n >> 32
+	n++
+	return n
+}
+
+// Grow grows Writer's internal buffer capacity to guarantee space for another
+// n bytes of _payload_ -- that is, frame header is not included in n.
+func (w *Writer) Grow(n int) {
+	// NOTE: we must respect the possibility of header reserved bytes grow.
+	var (
+		size       = len(w.raw)
+		prevOffset = len(w.raw) - len(w.buf)
+		nextOffset = len(w.raw) - len(w.buf)
+		buffered   = w.Buffered()
+	)
+	for cap := size - nextOffset - buffered; cap < n; {
+		// This loop runs twice only at split cases, when reservation of raw
+		// buffer space for the header shrinks capacity of new buffer such that
+		// it still less than n.
+		//
+		// Loop is safe here because:
+		// - (offset + buffered + n) is greater than size, otherwise (cap < n)
+		//   would be false:
+		//   size  = offset + buffered + freeSpace (cap)
+		//   size' = offset + buffered + wantSpace (n)
+		//   Since (cap < n) is true in the loop condition, size' is guaranteed
+		//   to be greater => no infinite loop.
+		size = ceilPowerOfTwo(nextOffset + buffered + n)
+		nextOffset = reserve(w.state, size)
+		cap = size - nextOffset - buffered
+	}
+	if size < len(w.raw) {
+		panic("wsutil: buffer grow leads to its reduce")
+	}
+	if size == len(w.raw) {
+		return
+	}
+	p := make([]byte, size)
+	copy(p[nextOffset-prevOffset:], w.raw[:prevOffset+buffered])
+	w.raw = p
+	w.buf = w.raw[nextOffset:]
+}
+
 // WriteThrough writes data bypassing the buffer.
 // Note that Writer's buffer must be empty before calling WriteThrough().
 func (w *Writer) WriteThrough(p []byte) (n int, err error) {
@@ -305,13 +386,38 @@ func (w *Writer) WriteThrough(p []byte) (n int, err error) {
 		return 0, ErrNotEmpty
 	}
 
-	w.err = writeFrame(w.dest, w.state, w.opCode(), false, p)
+	var frame ws.Frame
+	frame.Header = ws.Header{
+		OpCode: w.opCode(),
+		Fin:    false,
+		Length: int64(len(p)),
+	}
+	for _, x := range w.extensions {
+		frame.Header, err = x.SetBits(frame.Header)
+		if err != nil {
+			return 0, err
+		}
+	}
+	if w.state.ClientSide() {
+		// Should copy bytes to prevent corruption of caller data.
+		bp := pool.GetBytes(len(p))
+		defer pool.PutBytes(bp)
+		payload := *bp
+		copy(payload, p)
+
+		frame.Payload = payload
+		frame = ws.MaskFrameInPlace(frame)
+	} else {
+		frame.Payload = p
+	}
+
+	w.err = ws.WriteFrame(w.dest, frame)
 	if w.err == nil {
 		n = len(p)
 	}
 
 	w.dirty = true
-	w.fragmented = true
+	w.fseq++
 
 	return n, w.err
 }
@@ -321,7 +427,11 @@ func (w *Writer) ReadFrom(src io.Reader) (n int64, err error) {
 	var nn int
 	for err == nil {
 		if w.Available() == 0 {
-			err = w.FlushFragment()
+			if w.noFlush {
+				w.Grow(w.Buffered()) // Twice bigger.
+			} else {
+				err = w.FlushFragment()
+			}
 			continue
 		}
 
@@ -367,7 +477,7 @@ func (w *Writer) Flush() error {
 	w.err = w.flushFragment(true)
 	w.n = 0
 	w.dirty = false
-	w.fragmented = false
+	w.fseq = 0
 
 	return w.err
 }
@@ -381,35 +491,49 @@ func (w *Writer) FlushFragment() error {
 
 	w.err = w.flushFragment(false)
 	w.n = 0
-	w.fragmented = true
+	w.fseq++
 
 	return w.err
 }
 
-func (w *Writer) flushFragment(fin bool) error {
-	frame := ws.NewFrame(w.opCode(), fin, w.buf[:w.n])
+func (w *Writer) flushFragment(fin bool) (err error) {
+	var (
+		payload = w.buf[:w.n]
+		header  = ws.Header{
+			OpCode: w.opCode(),
+			Fin:    fin,
+			Length: int64(len(payload)),
+		}
+	)
+	for _, ext := range w.extensions {
+		header, err = ext.SetBits(header)
+		if err != nil {
+			return err
+		}
+	}
 	if w.state.ClientSide() {
-		frame = ws.MaskFrameInPlace(frame)
+		header.Masked = true
+		header.Mask = ws.NewMask()
+		ws.Cipher(payload, header.Mask, 0)
 	}
-
 	// Write header to the header segment of the raw buffer.
-	head := len(w.raw) - len(w.buf)
-	offset := head - ws.HeaderSize(frame.Header)
+	var (
+		offset = len(w.raw) - len(w.buf)
+		skip   = offset - ws.HeaderSize(header)
+	)
 	buf := bytesWriter{
-		buf: w.raw[offset:head],
+		buf: w.raw[skip:offset],
 	}
-	if err := ws.WriteHeader(&buf, frame.Header); err != nil {
+	if err := ws.WriteHeader(&buf, header); err != nil {
 		// Must never be reached.
 		panic("dump header error: " + err.Error())
 	}
-
-	_, err := w.dest.Write(w.raw[offset : head+w.n])
-
+	_, err = w.dest.Write(w.raw[skip : offset+w.n])
 	return err
 }
 
 func (w *Writer) opCode() ws.OpCode {
-	if w.fragmented {
+	if w.fseq > 0 {
 		return ws.OpContinuation
 	}
 	return w.op
@@ -435,8 +559,9 @@ func writeFrame(w io.Writer, s ws.State, op ws.OpCode, fin bool, p []byte) error
 	var frame ws.Frame
 	if s.ClientSide() {
 		// Should copy bytes to prevent corruption of caller data.
-		payload := pbytes.GetLen(len(p))
-		defer pbytes.Put(payload)
+		bp := pool.GetBytes(len(p))
+		defer pool.PutBytes(bp)
+		payload := *bp
 
 		copy(payload, p)
 
@@ -447,4 +572,32 @@ func writeFrame(w io.Writer, s ws.State, op ws.OpCode, fin bool, p []byte) error
 	}
 
 	return ws.WriteFrame(w, frame)
+}
+
+// reserve calculates number of bytes need to be reserved for frame header.
+//
+// Note that instead of ws.HeaderSize() it does calculation based on the buffer
+// size, not the payload size.
+func reserve(state ws.State, n int) (offset int) {
+	var mask int
+	if state.ClientSide() {
+		mask = 4
+	}
+	switch {
+	case n <= int(len7)+mask+2:
+		return mask + 2
+	case n <= int(len16)+mask+4:
+		return mask + 4
+	default:
+		return mask + 10
+	}
+}
+
+// headerSize returns number of bytes needed to encode header of a frame with
+// given state and length.
+func headerSize(s ws.State, n int) int {
+	return ws.HeaderSize(ws.Header{
+		Length: int64(n),
+		Masked: s.ClientSide(),
+	})
 }

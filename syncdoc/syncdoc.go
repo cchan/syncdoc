@@ -1,7 +1,7 @@
 package syncdoc
 
 import (
-  "github.com/json-iterator/go"
+  "encoding/json"
   "sync"
 	"github.com/gobwas/ws"
 	"github.com/gobwas/ws/wsutil"
@@ -10,8 +10,6 @@ import (
   "net"
   "time"
 )
-
-var json = jsoniter.ConfigCompatibleWithStandardLibrary
 
 const (
   MaxMessageBytes = 64 << 10

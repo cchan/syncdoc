@@ -3,8 +3,8 @@ package wsutil
 import (
 	"io"
 
-	"github.com/gobwas/pool/pbytes"
 	"github.com/gobwas/ws"
+	"github.com/gobwas/ws/internal/pool"
 )
 
 // CipherReader implements io.Reader that applies xor-cipher to the bytes read
@@ -23,9 +23,10 @@ func NewCipherReader(r io.Reader, mask [4]byte) *CipherReader {
 
 // Reset resets CipherReader to read from r with given mask.
 func (c *CipherReader) Reset(r io.Reader, mask [4]byte) {
-	c.r = r
-	c.mask = mask
-	c.pos = 0
+	*c = CipherReader{
+		r:    r,
+		mask: mask,
+	}
 }
 
 // Read implements io.Reader interface. It applies mask given during
@@ -34,7 +35,7 @@ func (c *CipherReader) Read(p []byte) (n int, err error) {
 	n, err = c.r.Read(p)
 	ws.Cipher(p[:n], c.mask, c.pos)
 	c.pos += n
-	return
+	return n, err
 }
 
 // CipherWriter implements io.Writer that applies xor-cipher to the bytes
@@ -52,21 +53,23 @@ func NewCipherWriter(w io.Writer, mask [4]byte) *CipherWriter {
 
 // Reset reset CipherWriter to write to w with given mask.
 func (c *CipherWriter) Reset(w io.Writer, mask [4]byte) {
-	c.w = w
-	c.mask = mask
-	c.pos = 0
+	*c = CipherWriter{
+		w:    w,
+		mask: mask,
+	}
 }
 
 // Write implements io.Writer interface. It applies masking during
 // initialization to every sent byte. It does not modify original slice.
 func (c *CipherWriter) Write(p []byte) (n int, err error) {
-	cp := pbytes.GetLen(len(p))
-	defer pbytes.Put(cp)
+	bp := pool.GetBytes(len(p))
+	defer pool.PutBytes(bp)
+	cp := *bp
 
 	copy(cp, p)
 	ws.Cipher(cp, c.mask, c.pos)
 	n, err = c.w.Write(cp)
 	c.pos += n
 
-	return
+	return n, err
 }

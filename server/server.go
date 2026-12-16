@@ -6,17 +6,18 @@ package main
 
 import (
 	"html"
+	"io"
 	"io/ioutil"
 	"log"
 	"net/http"
 	"os"
 	"regexp"
 	"strconv"
+	"strings"
 	"sync"
 
 	"github.com/cchan/syncdoc/syncdoc"
 	"github.com/gobwas/ws"
-	"github.com/valyala/fasttemplate"
 )
 
 var (
@@ -61,7 +62,6 @@ func releaseDocument(name string, doc *syncdoc.Syncdoc) {
 
 var validDocName = regexp.MustCompile("^[a-zA-Z0-9\\_\\-]+$")
 
-var appTemplate *fasttemplate.Template
 
 func edit(w http.ResponseWriter, r *http.Request) {
 	if len(r.URL.Path) < 4 || r.URL.Path[:4] != "/ws/" {
@@ -80,11 +80,7 @@ func edit(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return //panic(err)
 		}
-		appTemplate = fasttemplate.New(string(appTemplateContent), "[[[", "]]]")
-
-		_, err = appTemplate.Execute(w, map[string]interface{}{
-			"content": html.EscapeString(string(plaintext)),
-		})
+		io.WriteString(w, strings.ReplaceAll(string(appTemplateContent), "[[[content]]]", html.EscapeString(string(plaintext))))
 		return
 	}
 
@@ -115,6 +111,6 @@ func main() {
 		port = "8080"
 	}
 
-	log.Printf("Listening on 127.0.0.1:" + port + "\n")
+	log.Printf("Listening on 127.0.0.1:%s", port)
 	log.Fatal(http.ListenAndServe("127.0.0.1:"+port, http.HandlerFunc(edit)))
 }

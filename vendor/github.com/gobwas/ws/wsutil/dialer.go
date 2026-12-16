@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"context"
 	"io"
-	"io/ioutil"
 	"net"
 	"net/http"
 
@@ -36,7 +35,7 @@ func (d *DebugDialer) Dial(ctx context.Context, urlstr string) (conn net.Conn, b
 		reqBuf bytes.Buffer
 		resBuf bytes.Buffer
 
-		resContentLength int64
+		resBodyLength int
 	)
 	userWrap := dialer.WrapConn
 	dialer.WrapConn = func(c net.Conn) net.Conn {
@@ -53,9 +52,9 @@ func (d *DebugDialer) Dial(ctx context.Context, urlstr string) (conn net.Conn, b
 		)
 		if d.OnResponse != nil {
 			r = &prefetchResponseReader{
-				source:        conn,
-				buffer:        &resBuf,
-				contentLength: &resContentLength,
+				source:     conn,
+				buffer:     &resBuf,
+				bodyLength: &resBodyLength,
 			}
 		}
 		if d.OnRequest != nil {
@@ -74,8 +73,8 @@ func (d *DebugDialer) Dial(ctx context.Context, urlstr string) (conn net.Conn, b
 		// bytes from server.
 		p := resBuf.Bytes()
 		n := bytes.Index(p, headEnd)
-		h := n + len(headEnd)         // Head end index.
-		n = h + int(resContentLength) // Body end index.
+		h := n + len(headEnd) // Head end index.
+		n = h + resBodyLength // Body end index.
 
 		onResponse(p[:n])
 
@@ -113,6 +112,7 @@ type rwConn struct {
 func (rwc rwConn) Read(p []byte) (int, error) {
 	return rwc.r.Read(p)
 }
+
 func (rwc rwConn) Write(p []byte) (int, error) {
 	return rwc.w.Write(p)
 }
@@ -124,17 +124,21 @@ type prefetchResponseReader struct {
 	reader io.Reader // Wrapped reader used to read from by clients.
 	buffer *bytes.Buffer
 
-	contentLength *int64
+	bodyLength *int
 }
 
 func (r *prefetchResponseReader) Read(p []byte) (int, error) {
 	if r.reader == nil {
-		resp, err := http.ReadResponse(bufio.NewReader(
-			io.TeeReader(r.source, r.buffer),
-		), nil)
+		br := bufio.NewReader(io.TeeReader(r.source, r.buffer))
+		resp, err := http.ReadResponse(br, nil)
 		if err == nil {
-			*r.contentLength, _ = io.Copy(ioutil.Discard, resp.Body)
+			// The body length is taken from the wire below, not from the
+			// decoded bytes: the body is drained only to move the reader
+			// past it, chunk framing and trailers included.
+			start := r.buffer.Len() - br.Buffered()
+			_, _ = io.Copy(io.Discard, resp.Body)
 			resp.Body.Close()
+			*r.bodyLength = r.buffer.Len() - br.Buffered() - start
 		}
 		bts := r.buffer.Bytes()
 		r.reader = io.MultiReader(

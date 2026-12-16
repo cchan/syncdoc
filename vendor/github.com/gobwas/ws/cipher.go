@@ -2,7 +2,6 @@ package ws
 
 import (
 	"encoding/binary"
-	"unsafe"
 )
 
 // Cipher applies XOR cipher to the payload using mask.
@@ -14,44 +13,35 @@ import (
 // mask the data as to unmask the data.
 func Cipher(payload []byte, mask [4]byte, offset int) {
 	n := len(payload)
-	if n < 8 {
-		for i := 0; i < n; i++ {
+	if n < 16 {
+		// Too short for a single block: the general path below would end up
+		// doing the same byte by byte, only with more bookkeeping.
+		for i := range n {
 			payload[i] ^= mask[(offset+i)%4]
 		}
 		return
 	}
 
-	// Calculate position in mask due to previously processed bytes number.
+	// Position in the mask after the bytes ciphered before this call.
 	mpos := offset % 4
-	// Count number of bytes will processed one by one from the beginning of payload.
+	// Head: bytes done one by one so that the rest starts at mask[0], which
+	// lets the blocks below use the mask as one 32-bit word.
 	ln := remain[mpos]
-	// Count number of bytes will processed one by one from the end of payload.
-	// This is done to process payload by 8 bytes in each iteration of main loop.
-	rn := (n - ln) % 8
+	// Tail: bytes done one by one so that the middle is whole 16-byte blocks.
+	rn := (n - ln) % 16
 
-	for i := 0; i < ln; i++ {
+	for i := range ln {
 		payload[i] ^= mask[(mpos+i)%4]
 	}
 	for i := n - rn; i < n; i++ {
 		payload[i] ^= mask[(mpos+i)%4]
 	}
 
-	// We should cast mask to uint32 with unsafe instead of encoding.BigEndian
-	// to avoid care of os dependent byte order. That is, on any endianess mask
-	// and payload will be presented with the same order. In other words, we
-	// could not use encoding.BigEndian on xoring payload as uint64.
-	m := *(*uint32)(unsafe.Pointer(&mask))
-	m2 := uint64(m)<<32 | uint64(m)
-
-	// Skip already processed right part.
-	// Get number of uint64 parts remaining to process.
-	n = (n - ln - rn) >> 3
-	for i := 0; i < n; i++ {
-		idx := ln + (i << 3)
-		p := binary.LittleEndian.Uint64(payload[idx : idx+8])
-		p = p ^ m2
-		binary.LittleEndian.PutUint64(payload[idx:idx+8], p)
-	}
+	// The mask as a little-endian word regardless of the machine's byte
+	// order; the kernels broadcast it and xor it against little-endian loads,
+	// so byte k of every word meets mask[k%4].
+	m := binary.LittleEndian.Uint32(mask[:])
+	cipherBlocks(payload[ln:n-rn], m)
 }
 
 // remain maps position in masking key [0,4) to number

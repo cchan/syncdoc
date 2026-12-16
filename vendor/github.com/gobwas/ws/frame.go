@@ -79,6 +79,11 @@ var (
 
 // Status codes defined by specification.
 // See https://tools.ietf.org/html/rfc6455#section-7.4.1
+//
+// StatusServiceRestart, StatusTryAgainLater and StatusBadGateway are not in
+// RFC6455, but are registered in the IANA "WebSocket Close Code Number
+// Registry" that its section 11.7 establishes.
+// See https://www.iana.org/assignments/websocket/websocket.xhtml#close-code-number
 const (
 	StatusNormalClosure           StatusCode = 1000
 	StatusGoingAway               StatusCode = 1001
@@ -90,6 +95,9 @@ const (
 	StatusMessageTooBig           StatusCode = 1009
 	StatusMandatoryExt            StatusCode = 1010
 	StatusInternalServerError     StatusCode = 1011
+	StatusServiceRestart          StatusCode = 1012
+	StatusTryAgainLater           StatusCode = 1013
+	StatusBadGateway              StatusCode = 1014
 	StatusTLSHandshake            StatusCode = 1015
 
 	// StatusAbnormalClosure is a special code designated for use in
@@ -145,6 +153,9 @@ func (s StatusCode) IsProtocolDefined() bool {
 		StatusMessageTooBig,
 		StatusMandatoryExt,
 		StatusInternalServerError,
+		StatusServiceRestart,
+		StatusTryAgainLater,
+		StatusBadGateway,
 		StatusNoStatusRcvd,
 		StatusAbnormalClosure,
 		StatusTLSHandshake:
@@ -183,6 +194,9 @@ var (
 	CompiledCloseMessageTooBig           = MustCompileFrame(closeFrameMessageTooBig)
 	CompiledCloseMandatoryExt            = MustCompileFrame(closeFrameMandatoryExt)
 	CompiledCloseInternalServerError     = MustCompileFrame(closeFrameInternalServerError)
+	CompiledCloseServiceRestart          = MustCompileFrame(closeFrameServiceRestart)
+	CompiledCloseTryAgainLater           = MustCompileFrame(closeFrameTryAgainLater)
+	CompiledCloseBadGateway              = MustCompileFrame(closeFrameBadGateway)
 	CompiledCloseTLSHandshake            = MustCompileFrame(closeFrameTLSHandshake)
 )
 
@@ -205,6 +219,28 @@ func (h Header) Rsv2() bool { return h.Rsv&bit6 != 0 }
 
 // Rsv3 reports whether the header has third rsv bit set.
 func (h Header) Rsv3() bool { return h.Rsv&bit7 != 0 }
+
+// Rsv creates rsv byte representation from bits.
+func Rsv(r1, r2, r3 bool) (rsv byte) {
+	if r1 {
+		rsv |= bit5
+	}
+	if r2 {
+		rsv |= bit6
+	}
+	if r3 {
+		rsv |= bit7
+	}
+	return rsv
+}
+
+// RsvBits returns rsv bits from bytes representation.
+func RsvBits(rsv byte) (r1, r2, r3 bool) {
+	r1 = rsv&bit5 != 0
+	r2 = rsv&bit6 != 0
+	r3 = rsv&bit7 != 0
+	return r1, r2, r3
+}
 
 // Frame represents websocket frame.
 // See https://tools.ietf.org/html/rfc6455#section-5.2
@@ -314,15 +350,41 @@ func MaskFrameWith(f Frame, mask [4]byte) Frame {
 // MaskFrameInPlace masks frame and returns frame with masked payload and Mask
 // header's field set.
 // Note that it applies xor cipher to f.Payload without copying, that is, it
-// modifies f.Payload inplace.
+// modifies f.Payload inplace. The header is changed on the returned frame
+// only, so the result must be used.
 func MaskFrameInPlace(f Frame) Frame {
 	return MaskFrameInPlaceWith(f, NewMask())
+}
+
+var zeroMask [4]byte
+
+// UnmaskFrame unmasks frame and returns frame with unmasked payload and Mask
+// header's field cleared.
+// Note that it copies f payload.
+func UnmaskFrame(f Frame) Frame {
+	p := make([]byte, len(f.Payload))
+	copy(p, f.Payload)
+	f.Payload = p
+	return UnmaskFrameInPlace(f)
+}
+
+// UnmaskFrameInPlace unmasks frame and returns frame with unmasked payload and
+// Mask header's field cleared.
+// Note that it applies xor cipher to f.Payload without copying, that is, it
+// modifies f.Payload inplace. The header is changed on the returned frame
+// only, so the result must be used.
+func UnmaskFrameInPlace(f Frame) Frame {
+	Cipher(f.Payload, f.Header.Mask, 0)
+	f.Header.Masked = false
+	f.Header.Mask = zeroMask
+	return f
 }
 
 // MaskFrameInPlaceWith masks frame with given mask and returns frame
 // with masked payload and Mask header's field set.
 // Note that it applies xor cipher to f.Payload without copying, that is, it
-// modifies f.Payload inplace.
+// modifies f.Payload inplace. The header is changed on the returned frame
+// only, so the result must be used.
 func MaskFrameInPlaceWith(f Frame, m [4]byte) Frame {
 	f.Header.Masked = true
 	f.Header.Mask = m
@@ -333,7 +395,7 @@ func MaskFrameInPlaceWith(f Frame, m [4]byte) Frame {
 // NewMask creates new random mask.
 func NewMask() (ret [4]byte) {
 	binary.BigEndian.PutUint32(ret[:], rand.Uint32())
-	return
+	return ret
 }
 
 // CompileFrame returns byte representation of given frame.
@@ -343,7 +405,7 @@ func CompileFrame(f Frame) (bts []byte, err error) {
 	buf := bytes.NewBuffer(make([]byte, 0, 16))
 	err = WriteFrame(buf, f)
 	bts = buf.Bytes()
-	return
+	return bts, err
 }
 
 // MustCompileFrame is like CompileFrame but panics if frame can not be
@@ -354,20 +416,6 @@ func MustCompileFrame(f Frame) []byte {
 		panic(err)
 	}
 	return bts
-}
-
-// Rsv creates rsv byte representation.
-func Rsv(r1, r2, r3 bool) (rsv byte) {
-	if r1 {
-		rsv |= bit5
-	}
-	if r2 {
-		rsv |= bit6
-	}
-	if r3 {
-		rsv |= bit7
-	}
-	return rsv
 }
 
 func makeCloseFrame(code StatusCode) Frame {
@@ -385,5 +433,8 @@ var (
 	closeFrameMessageTooBig           = makeCloseFrame(StatusMessageTooBig)
 	closeFrameMandatoryExt            = makeCloseFrame(StatusMandatoryExt)
 	closeFrameInternalServerError     = makeCloseFrame(StatusInternalServerError)
+	closeFrameServiceRestart          = makeCloseFrame(StatusServiceRestart)
+	closeFrameTryAgainLater           = makeCloseFrame(StatusTryAgainLater)
+	closeFrameBadGateway              = makeCloseFrame(StatusBadGateway)
 	closeFrameTLSHandshake            = makeCloseFrame(StatusTLSHandshake)
 )

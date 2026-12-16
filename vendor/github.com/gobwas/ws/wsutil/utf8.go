@@ -22,7 +22,7 @@ var ErrInvalidUTF8 = fmt.Errorf("invalid utf8")
 // Another possible case is when some valid sequence become split by the read
 // bound. Then UTF8Reader can not make decision about validity of the last
 // sequence cause it is not fully read yet. And if the read stops, Valid() will
-// return false, even if Read() by itself dit not.
+// return false, even if Read() by itself did not.
 type UTF8Reader struct {
 	Source io.Reader
 
@@ -41,9 +41,9 @@ func NewUTF8Reader(r io.Reader) *UTF8Reader {
 
 // Reset resets utf8 reader to read from r.
 func (u *UTF8Reader) Reset(r io.Reader) {
-	u.Source = r
-	u.state = 0
-	u.codep = 0
+	*u = UTF8Reader{
+		Source: r,
+	}
 }
 
 // Read implements io.Reader.
@@ -65,7 +65,7 @@ func (u *UTF8Reader) Read(p []byte) (n int, err error) {
 	u.state, u.codep = s, c
 	u.accepted = accepted
 
-	return
+	return n, err
 }
 
 // Valid checks current reader state. It returns true if all read bytes are
