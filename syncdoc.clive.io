@@ -26,7 +26,7 @@ server {
 
     limit_req zone=syncdoc_req burst=40 nodelay;
 
-    add_header Content-Security-Policy "frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'none'" always;
+    add_header Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' https: data:; connect-src 'self' wss://syncdoc.clive.io; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'none'" always;
     add_header X-Frame-Options DENY always;
     add_header Referrer-Policy no-referrer always;
     add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;

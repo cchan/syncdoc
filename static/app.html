@@ -2,15 +2,16 @@
 <html lang="en">
 <head>
   <title>SyncDoc</title>
-  <script src="https://cdn.jsdelivr.net/npm/codemirror@5.52.2/lib/codemirror.min.js" integrity="sha384-jqLpc/fOxC3WGB1ygKLZ89fMhUxOxRoDG8vRijVWTqpB9Aha7wVSah8MNDoAHRh0" crossorigin="anonymous"></script>
-  <script src="https://cdn.jsdelivr.net/npm/markdown-it@10.0.0/dist/markdown-it.min.js" integrity="sha256-YASERpEeN8gRNr/Fy4Km34WGFqIq1h6HkJMAQnVHlhk=" crossorigin="anonymous"></script>
-  <script src="https://cdn.jsdelivr.net/npm/codemirror@5.52.2/addon/mode/overlay.min.js" integrity="sha384-ZVlp1jNuJwesVVpS7ALVsdR/ykOn7cAy233SRyoY0JwSvYCIB1lA7XsB0dhFFrR8" crossorigin="anonymous"></script>
-  <script src="https://cdn.jsdelivr.net/npm/codemirror@5.52.2/mode/markdown/markdown.min.js" integrity="sha384-JKOmFvBVEDaLIpPgVkJP+IIkm/KRL+QtPu5cIH6VD5VVEcIm0mAcIkrORd7Mj5zs" crossorigin="anonymous"></script>
-  <script src="https://cdn.jsdelivr.net/npm/codemirror@5.52.2/mode/gfm/gfm.min.js" integrity="sha384-scTB0TKhqSvwJ7fltwxNxMVJfB+w78/5xAnPGl+Y29dgThDxODa5meO9ME+jITeq" crossorigin="anonymous"></script>
-  <script src="https://cdn.jsdelivr.net/npm/codemirror@5.52.2/mode/stex/stex.min.js" integrity="sha384-Rx3SIylQw2Z9bVVbrS7fC+JJldnXFIjLer3f9syGKsbLko2AyGjNR3AO9h6X00Y8" crossorigin="anonymous"></script>
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/codemirror@5.52.2/lib/codemirror.min.css" integrity="sha384-MgD8Em10dQTSF4i/a7ToZZrlHAlPPLIqZrm6AIlCkg7XR1jjJljshmgP/qdP6Nhv" crossorigin="anonymous">
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/sindresorhus/github-markdown-css@4.0.0/github-markdown.min.css" integrity="sha384-g6JnAHTvr04COcITB0dKTZHobCpdvHprNcn07vtJ4PxZ0qz0duL+BVDBKY6Wkub2" crossorigin="anonymous">
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/codemirror@5.52.2/theme/solarized.min.css" integrity="sha384-JldFclAAV4TroWsmhC5r8OgugjnvCogCPw+VgbW+/9BK5m4/5ALKL8DRDa8dh4wI" crossorigin="anonymous">
+  <script src="/static/vendor/codemirror-5.65.21/lib/codemirror.js"></script>
+  <script src="/static/vendor/markdown-it-15.1.0/markdown-it.umd.min.js"></script>
+  <script src="/static/vendor/codemirror-5.65.21/addon/mode/overlay.js"></script>
+  <script src="/static/vendor/codemirror-5.65.21/mode/markdown/markdown.js"></script>
+  <script src="/static/vendor/codemirror-5.65.21/mode/gfm/gfm.js"></script>
+  <script src="/static/vendor/codemirror-5.65.21/mode/stex/stex.js"></script>
+  <link rel="stylesheet" href="/static/vendor/codemirror-5.65.21/lib/codemirror.css">
+  <link rel="stylesheet" href="/static/vendor/github-markdown-css-4.0.0/github-markdown.css">
+  <link rel="stylesheet" href="/static/vendor/codemirror-5.65.21/theme/solarized.css">
+  <link rel="stylesheet" href="/static/vendor/fonts/fonts.css">
   <style>
     html, body{ height: 100%; background-color: blanchedalmond; }
     body{
@@ -106,135 +107,14 @@
     <div id="dragbar">&#10486;</div>
     <div id="target" class="markdown-body"></div>
   </div>
-  <script>
-  var cm = CodeMirror.fromTextArea(document.getElementById("editor"), {
-    lineNumbers: true,
-    lineWrapping: true,
-    mode: "gfm",
-    theme: "solarized"
-  });
-  var md = markdownit();
-  document.getElementById('target').innerHTML = md.render(document.getElementById("editor").value);
-  </script>
+  <script src="/static/editor.js"></script>
 
-  <script src="https://cdn.jsdelivr.net/npm/incremental-dom@0.6.0/dist/incremental-dom-min.js" integrity="sha256-eFaLoHEO2TEWLaarkYZ+cCZUg4/YzG6UKcO4WtVmA1g=" crossorigin="anonymous"></script>
-  <script src="https://cdn.jsdelivr.net/npm/markdown-it-incremental-dom@2.1.0/dist/markdown-it-incremental-dom.min.js" integrity="sha256-FuDfxLTHdeTeiW/gBuC3s6xLAIDlX0fWmNnZpnIcTQo=" crossorigin="anonymous"></script>
-  <script src="https://cdn.jsdelivr.net/npm/katex@0.11.1/dist/katex.min.js" integrity="sha256-F/Xda58SPdcUCr+xhSGz9MA2zQBPb0ASEYKohl8UCHc=" crossorigin="anonymous"></script>
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.11.1/dist/katex.min.css" integrity="sha256-V8SV2MO1FUb63Bwht5Wx9x6PVHNa02gv8BgH/uH3ung=" crossorigin="anonymous">
-  <script src="static/markdownit-katex.js"></script>
+  <script src="/static/vendor/incremental-dom-0.7.0/incremental-dom-min.js"></script>
+  <script src="/static/vendor/markdown-it-incremental-dom-2.1.0/markdown-it-incremental-dom.min.js"></script>
+  <script src="/static/vendor/katex-0.19.1/katex.min.js"></script>
+  <link rel="stylesheet" href="/static/vendor/katex-0.19.1/katex.min.css">
+  <script src="/static/markdownit-katex.js"></script>
   
-  <script>
-  md = md.use(markdownitIncrementalDOM);
-  md = md.use(markdownitKaTeX);
-  function status(text, color){
-    document.getElementById("connstatus").innerHTML = text;
-    document.getElementById("connstatus").style.color = color;
-    if(text == "")
-      document.getElementById("connstatus").style.display = "none";
-    else
-      document.getElementById("connstatus").style.display = "inline-block";
-  }
-  var dragging = false;
-  function dragstart(e) { dragging = true; }
-  function dragend(e) { dragging = false; }
-  function dragmove(e) {
-    if(dragging) {
-      var x = e.clientX !== undefined ? e.clientX : e.touches[0].clientX;
-      var pct = (100*x/Math.max(
-        document.body.scrollWidth,
-        document.documentElement.scrollWidth,
-        document.body.offsetWidth,
-        document.documentElement.offsetWidth,
-        document.documentElement.clientWidth
-      ));
-      if (pct < 5) pct = 5;
-      if (pct > 95) pct = 95;
-      document.getElementsByClassName("CodeMirror")[0].style.width = (pct-0.5) + "%";
-      document.getElementById("target").style.width = (100-pct-0.5) + "%";
-    }
-  }
+  <script src="/static/app.js"></script>
 
-  var dragbar = document.getElementById("dragbar");
-  dragbar.addEventListener("mousedown", dragstart, { passive: true });
-  dragbar.addEventListener("touchstart", dragstart, { passive: true });
-  dragbar.addEventListener("mouseup", dragend, { passive: true });
-  dragbar.addEventListener("touchend", dragend, { passive: true });
-  document.addEventListener("mousemove", dragmove, { passive: true });
-  document.addEventListener("touchmove", dragmove, { passive: true });
-
-  var connected = false;
-  cm.getWrapperElement().style.backgroundColor="#666";
-  cm.getWrapperElement().style.opacity="40%";
-  cm.on("beforeChange", function(instance, changeObj){
-    if(!connected)
-      changeObj.cancel();
-  });
-  function establishConnection(){
-    status("Connecting...", "goldenrod");
-    var socket = new WebSocket("wss://" + location.host + "/ws" + location.pathname);
-    function change(instance, changeObj){
-      if(changeObj.origin != "remote"){
-        socket.send(JSON.stringify({
-          From:    {Line: changeObj.from.line, Ch: changeObj.from.ch},
-          To:      {Line: changeObj.to.line, Ch: changeObj.to.ch},
-          Added:   changeObj.text
-        }));
-      }
-      IncrementalDOM.patch(
-        document.getElementById('target'),
-        md.renderToIncrementalDOM(instance.getValue())
-      );
-    }
-    socket.addEventListener('open', function(event) {
-      cm.on("change", change);
-      cm.display.input.blur();
-      console.log("opened connection with server: ", event);
-      status("", "green");
-    });
-    socket.addEventListener('message', function(msg) {
-      connected = true;
-      cm.getWrapperElement().style.backgroundColor="";
-      cm.getWrapperElement().style.opacity="";
-
-      console.log("recv: ", msg.data);
-      var versionedchange = JSON.parse(msg.data)
-      var change = JSON.parse(msg.data);
-      cm.replaceRange(
-        change.Added.join("\n"),
-        {line: change.From.Line, ch: change.From.Ch},
-        {line: change.To.Line, ch: change.To.Ch},
-        "remote"
-      );
-    });
-    socket.addEventListener('close', function(event) {
-      connected = false;
-      cm.getWrapperElement().style.backgroundColor="#666";
-      cm.getWrapperElement().style.opacity="40%";
-      cm.display.input.blur();
-      cm.off("change", change);
-      status("Disconnected, trying again in <span id='countdown'>3</span> seconds...", "red");
-      setTimeout(function(){document.getElementById("countdown").innerText = "2";}, 1000);
-      setTimeout(function(){document.getElementById("countdown").innerText = "1";}, 2000);
-      setTimeout(establishConnection, 3000);
-    });
-  }
-  establishConnection();
-  var nub = document.getElementById("nub");
-  var intro = document.getElementById("intro");
-  nub.onclick = function(e){
-    nub.className="";
-    intro.className="active";
-    document.onclick = function(){
-      nub.className="active";
-      intro.className="";
-      document.onclick = undefined;
-    };
-    if(e)
-      e.stopPropagation();
-  };
-  intro.onclick = function(e){ e.stopPropagation(); };
-  setTimeout(nub.onclick, 100);
-  </script>
-
-  <link href="https://fonts.googleapis.com/css?family=Noto+Sans|Noto+Serif" rel="stylesheet">
 </body>
